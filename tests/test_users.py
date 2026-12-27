@@ -1,6 +1,11 @@
+import asyncio
+import time
+
 from httpx import AsyncClient
 
+from app.core.clock import now_ms
 from app.core.security import hash_password, verify_password
+from app.models.user import User
 
 USERS_URL = "/api/v1/users"
 
@@ -19,8 +24,28 @@ def test_password_hash_and_verify() -> None:
     assert not verify_password("s3cret-password", "malformed")
 
 
+def test_now_ms_is_13_digit_utc_millisecond_timestamp() -> None:
+    before = int(time.time() * 1000)
+    value = now_ms()
+    after = int(time.time() * 1000)
+
+    assert before <= value <= after
+    assert len(str(value)) == 13
+
+
+def test_user_time_columns_are_bigint() -> None:
+    columns = User.__table__.columns
+
+    for name in ("created_at", "updated_at"):
+        column = columns[name]
+        assert column.type.__class__.__name__ in {"BigInteger", "BIGINT"}
+        assert column.nullable is False
+
+
 async def test_create_and_get_user(client: AsyncClient) -> None:
+    before = now_ms()
     response = await client.post(USERS_URL, json=USER_PAYLOAD)
+    after = now_ms()
     assert response.status_code == 201
     body = response.json()
     assert body["id"] == 1
@@ -28,6 +53,12 @@ async def test_create_and_get_user(client: AsyncClient) -> None:
     assert body["username"] == "alice"
     assert body["is_active"] is True
     assert "hashed_password" not in body
+    # 时间字段为 UTC 毫秒时间戳整数
+    assert isinstance(body["created_at"], int)
+    assert isinstance(body["updated_at"], int)
+    assert before <= body["created_at"] <= after
+    assert before <= body["updated_at"] <= after
+    assert len(str(body["created_at"])) == 13
 
     detail = await client.get(f"{USERS_URL}/{body['id']}")
     assert detail.status_code == 200
@@ -66,9 +97,15 @@ async def test_list_update_and_delete_user(client: AsyncClient) -> None:
     assert listed.status_code == 200
     assert [u["username"] for u in listed.json()] == ["alice"]
 
+    created = (await client.get(f"{USERS_URL}/1")).json()
+    await asyncio.sleep(0.02)
     updated = await client.patch(f"{USERS_URL}/1", json={"username": "alice-new"})
     assert updated.status_code == 200
-    assert updated.json()["username"] == "alice-new"
+    updated_body = updated.json()
+    assert updated_body["username"] == "alice-new"
+    # 创建时间不变，更新时间自动刷新为更大的毫秒时间戳
+    assert updated_body["created_at"] == created["created_at"]
+    assert updated_body["updated_at"] > created["updated_at"]
 
     deleted = await client.delete(f"{USERS_URL}/1")
     assert deleted.status_code == 204

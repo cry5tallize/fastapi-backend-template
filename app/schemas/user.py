@@ -1,5 +1,3 @@
-from datetime import datetime
-
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
@@ -24,5 +22,6 @@ class UserRead(UserBase):
 
     id: int
     is_active: bool
-    created_at: datetime
-    updated_at: datetime
+    # UTC 毫秒时间戳（13 位整数）
+    created_at: int
+    updated_at: int
