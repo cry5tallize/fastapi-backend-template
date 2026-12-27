@@ -7,7 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import UnauthorizedError
 from app.core.security import TOKEN_TYPE_ACCESS, decode_token
 from app.db.session import get_db
+from app.models.user import User
 from app.repositories.user import UserRepository
+from app.services.auth import AuthService
 from app.services.user import UserService
 
 DbSession = Annotated[AsyncSession, Depends(get_db)]
@@ -45,3 +47,20 @@ def get_user_service(repo: Annotated[UserRepository, Depends(get_user_repository
 
 
 UserServiceDep = Annotated[UserService, Depends(get_user_service)]
+
+
+def get_auth_service(
+    repo: Annotated[UserRepository, Depends(get_user_repository)],
+) -> AuthService:
+    return AuthService(repo)
+
+
+AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
+
+
+async def get_current_user(payload: TokenPayload, service: AuthServiceDep) -> User:
+    """当前登录用户依赖：校验访问令牌后按 sub 加载用户（不存在/已删除返回 401，已停用返回 403）。"""
+    return await service.get_user_by_subject(payload["sub"])
+
+
+CurrentUser = Annotated[User, Depends(get_current_user)]

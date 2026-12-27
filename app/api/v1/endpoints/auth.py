@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Response, status
 
-from app.api.deps import BearerToken, TokenPayload
+from app.api.deps import AuthServiceDep, BearerToken, CurrentUser, TokenPayload
 from app.core.exceptions import AppError
 from app.core.security import (
     TOKEN_TYPE_ACCESS,
@@ -8,11 +8,47 @@ from app.core.security import (
     decode_token,
     revoke_token,
 )
-from app.schemas.auth import LogoutRequest, SessionRead
+from app.models.user import User
+from app.schemas.auth import (
+    LoginRequest,
+    LogoutRequest,
+    RefreshRequest,
+    RegisterRequest,
+    SessionRead,
+    TokenPair,
+)
+from app.schemas.user import UserRead
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 _STANDARD_CLAIMS = {"sub", "type", "jti", "iat", "exp", "nbf", "iss", "aud"}
+
+
+@router.post(
+    "/register",
+    response_model=UserRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="用户注册",
+)
+async def register(payload: RegisterRequest, service: AuthServiceDep) -> User:
+    return await service.register(payload)
+
+
+@router.post("/login", response_model=TokenPair, summary="用户登录（用户名或邮箱 + 密码）")
+async def login(payload: LoginRequest, service: AuthServiceDep) -> TokenPair:
+    return await service.login(payload)
+
+
+@router.post(
+    "/refresh", response_model=TokenPair, summary="刷新令牌：换取新令牌对（旧刷新令牌立即失效）"
+)
+async def refresh(payload: RefreshRequest, service: AuthServiceDep) -> TokenPair:
+    return await service.refresh(payload.refresh_token)
+
+
+@router.get("/me", response_model=UserRead, summary="当前登录用户信息")
+async def read_current_user(user: CurrentUser) -> User:
+    return user
 
 
 @router.get("/session", response_model=SessionRead, summary="当前令牌信息（受保护接口示例）")

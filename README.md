@@ -266,6 +266,10 @@ APP_OPENAPI__EXPORT__PATH=openapi.json uv run uvicorn app.main:app
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/v1/health` | 健康检查 |
+| POST | `/api/v1/auth/register` | 用户注册（邮箱 + 用户名 + 密码） |
+| POST | `/api/v1/auth/login` | 用户登录（用户名或邮箱 + 密码），返回访问令牌与刷新令牌 |
+| POST | `/api/v1/auth/refresh` | 用刷新令牌换取新令牌对（旧刷新令牌立即失效） |
+| GET | `/api/v1/auth/me` | 当前登录用户信息（需 Bearer 令牌） |
 | GET | `/api/v1/auth/session` | 当前访问令牌信息（需 Bearer 令牌，受保护接口示例） |
 | POST | `/api/v1/auth/logout` | 退出登录，吊销当前访问令牌（可选同时吊销刷新令牌） |
 | POST | `/api/v1/users` | 创建用户 |
@@ -446,24 +450,68 @@ JWT 本身无状态，为了在有效期内作废已签发的令牌，项目用 
 - 仅支持单进程本地缓存；多实例部署时请把 `app/core/token_store.py` 中的缓存调用替换为 Redis 等同 key 实现。
 - `revoke_token` 只吊销传入的那一个令牌；如需吊销刷新令牌，同样调用 `revoke_token(refresh, expected_type=TOKEN_TYPE_REFRESH)`，或使用注销接口的可选 `refresh_token` 参数（仅允许注销与访问令牌同一 `sub` 的刷新令牌）。
 
-鉴权接口（`app/api/v1/endpoints/auth.py`）：
+鉴权接口（`app/api/v1/endpoints/auth.py` + `app/services/auth.py`）：
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
+| POST | `/api/v1/auth/register` | 注册：请求体 `{"email", "username", "password"}`，返回 201 与用户信息（不返回密码）；邮箱/用户名重复返回 409 `conflict`，含已软删除记录 |
+| POST | `/api/v1/auth/login` | 登录：请求体 `{"account", "password"}`，`account` 可填用户名或邮箱，返回 `TokenPair`；账号不存在或密码错误统一返回 401 `invalid_credentials`，账号被停用返回 403 `forbidden` |
+| POST | `/api/v1/auth/refresh` | 用 `{"refresh_token": "..."}` 换取新的令牌对；旧刷新令牌立即吊销（令牌轮换）；无效/过期/已吊销返回 401 |
+| GET | `/api/v1/auth/me` | 返回当前登录用户信息（`UserRead`）：需要 `Authorization: Bearer <access_token>`；令牌无效/过期/已吊销或用户不存在/已软删除返回 401，用户被停用返回 403 |
 | GET | `/api/v1/auth/session` | 返回当前访问令牌的 `sub`、`jti`、`iat`、`exp` 与业务声明；无效/过期/已吊销返回 401 |
 | POST | `/api/v1/auth/logout` | 需要 `Authorization: Bearer <access_token>`，返回 204 并吊销该访问令牌；可选请求体 `{"refresh_token": "..."}` 同时吊销刷新令牌；重复调用幂等 |
 
-使用示例（先在 Python 中签发一个访问令牌，或在 `/docs` 中点击 Authorize 填入令牌）：
+登录/刷新成功返回的 `TokenPair`：
+
+```json
+{
+  "access_token": "<jwt>",
+  "refresh_token": "<jwt>",
+  "token_type": "bearer",
+  "expires_in": 1800,
+  "refresh_expires_in": 604800
+}
+```
+
+- 访问令牌的 `sub` 为用户 ID 字符串，并附带 `username` 业务声明；把 `access_token` 放入请求头 `Authorization: Bearer <token>` 即可访问受保护接口（在 Scalar 文档中点击 Authorize 填入）。
+- 刷新令牌只能用于 `/auth/refresh`，访问令牌不能用于刷新；每次刷新都会轮换刷新令牌，旧刷新令牌进入吊销名单，客户端需保存新返回的令牌对。
+- `GET /api/v1/auth/me` 通过依赖 `CurrentUser`（`app/api/deps.py`）解析用户，新接口可直接声明 `user: CurrentUser` 获取当前登录用户。
+
+完整流程示例：
+
+```bash
+# 1. 注册（成功返回 201）
+curl -X POST http://127.0.0.1:8000/api/v1/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"email":"alice@example.com","username":"alice","password":"s3cret-password"}'
+
+# 2. 登录（account 可填用户名或邮箱），拿到 access_token 与 refresh_token
+curl -X POST http://127.0.0.1:8000/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"account":"alice","password":"s3cret-password"}'
+
+# 3. 查看当前登录用户
+curl -H "Authorization: Bearer <access_token>" http://127.0.0.1:8000/api/v1/auth/me
+
+# 4. 刷新令牌（旧 refresh_token 失效，保存返回的新令牌对）
+curl -X POST http://127.0.0.1:8000/api/v1/auth/refresh \
+  -H "Content-Type: application/json" \
+  -d '{"refresh_token":"<refresh_token>"}'
+
+# 5. 注销：吊销访问令牌与刷新令牌；之后再用同一令牌访问返回 401 token_revoked
+curl -X POST http://127.0.0.1:8000/api/v1/auth/logout \
+  -H "Authorization: Bearer <access_token>" \
+  -H "Content-Type: application/json" \
+  -d '{"refresh_token":"<refresh_token>"}'
+```
+
+也可以直接签发一个访问令牌用于调试（如在 Python 中）：
 
 ```bash
 # 生成访问令牌（示例）
 uv run python -c "from app.core.security import create_access_token; print(create_access_token(1, {'role': 'admin'}))"
 
 # 查看令牌信息
-curl -H "Authorization: Bearer <token>" http://127.0.0.1:8000/api/v1/auth/session
-
-# 注销后再访问：返回 401 {"code": "token_revoked", ...}
-curl -X POST -H "Authorization: Bearer <token>" http://127.0.0.1:8000/api/v1/auth/logout
 curl -H "Authorization: Bearer <token>" http://127.0.0.1:8000/api/v1/auth/session
 ```
 
@@ -546,7 +594,7 @@ cache.clear()  # 清空（同时清空 JSON 文件）
 }
 ```
 
-校验错误额外带 `detail` 字段。业务代码中抛出 `app.core.exceptions` 下的 `NotFoundError`、`ConflictError`、`UnauthorizedError`、`TokenExpiredError`、`TokenInvalidError`、`TokenRevokedError` 或 `AppError` 子类即可。
+校验错误额外带 `detail` 字段。业务代码中抛出 `app.core.exceptions` 下的 `NotFoundError`、`ConflictError`、`ForbiddenError`、`UnauthorizedError`、`InvalidCredentialsError`、`TokenExpiredError`、`TokenInvalidError`、`TokenRevokedError` 或 `AppError` 子类即可。
 
 ## 后续可扩展
 

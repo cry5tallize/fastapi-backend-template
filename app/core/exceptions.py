@@ -37,9 +37,18 @@ class ConflictError(AppError):
     code = "conflict"
 
 
+class ForbiddenError(AppError):
+    status_code = status.HTTP_403_FORBIDDEN
+    code = "forbidden"
+
+
 class UnauthorizedError(AppError):
     status_code = status.HTTP_401_UNAUTHORIZED
     code = "unauthorized"
+
+
+class InvalidCredentialsError(UnauthorizedError):
+    code = "invalid_credentials"
 
 
 class TokenExpiredError(UnauthorizedError):
