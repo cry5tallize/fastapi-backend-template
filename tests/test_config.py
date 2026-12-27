@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 
 import pytest
@@ -15,14 +14,11 @@ from app.core.config import (
 from app.db.session import create_db_engine
 
 
-@pytest.fixture(autouse=True)
-def clean_app_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in list(os.environ):
-        if key.startswith("APP_"):
-            monkeypatch.delenv(key, raising=False)
-
-
-def test_default_yaml_config_uses_sqlite_and_dev_profile() -> None:
+def test_default_yaml_config_uses_sqlite_and_dev_profile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 去掉测试基线中的内存库覆盖，验证 YAML 默认的 SQLite 文件路径
+    monkeypatch.delenv("APP_DATABASE__SQLITE__PATH", raising=False)
     settings = Settings()
 
     assert settings.database.driver == "sqlite"

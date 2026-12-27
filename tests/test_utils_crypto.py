@@ -1,5 +1,3 @@
-import os
-
 import pytest
 
 from app.core.config import CryptoSettings, SecuritySettings, Settings, dump_settings
@@ -15,13 +13,6 @@ from app.utils.crypto import (
 )
 
 SECRET = "test-secret-key"
-
-
-@pytest.fixture(autouse=True)
-def clean_app_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in list(os.environ):
-        if key.startswith("APP_"):
-            monkeypatch.delenv(key, raising=False)
 
 
 def test_encrypt_and_decrypt_text_roundtrip() -> None:

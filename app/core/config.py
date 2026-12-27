@@ -136,6 +136,28 @@ class LoggingSettings(BaseModel):
         return value
 
 
+class CacheSettings(BaseModel):
+    """本地缓存（cachebox）配置：可选 JSON 文件持久化，重启后自动恢复未过期的条目。"""
+
+    # 是否持久化到本地 JSON 文件；false 时仅进程内内存缓存
+    persist: bool = True
+    # 相对路径基于项目根目录
+    path: str = "data/cache.json"
+    # 最大条目数，超出后淘汰最早插入的条目
+    maxsize: int = Field(default=10_000, ge=1)
+    # 默认过期时间（秒）；None 表示默认不过期（仅受 maxsize 限制）
+    default_ttl: float | None = Field(default=None, gt=0)
+    # 每次写操作后立即落盘；false 时仅在 flush() / close() 时写盘
+    auto_persist: bool = True
+
+    @property
+    def file_path(self) -> Path:
+        path = Path(self.path).expanduser()
+        if not path.is_absolute():
+            path = BASE_DIR / path
+        return path.resolve()
+
+
 JWTAlgorithm = Literal["HS256", "HS384", "HS512"]
 
 
@@ -257,6 +279,7 @@ class Settings(BaseSettings):
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
     security: SecuritySettings = Field(default_factory=SecuritySettings)
+    cache: CacheSettings = Field(default_factory=CacheSettings)
     openapi: OpenAPISettings = Field(default_factory=OpenAPISettings)
 
     @classmethod

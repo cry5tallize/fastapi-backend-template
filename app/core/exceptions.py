@@ -50,6 +50,10 @@ class TokenInvalidError(UnauthorizedError):
     code = "invalid_token"
 
 
+class TokenRevokedError(UnauthorizedError):
+    code = "token_revoked"
+
+
 def _error_body(code: str, message: str, detail: Any = None) -> dict[str, Any]:
     body: dict[str, Any] = {"code": code, "message": message}
     if detail is not None:

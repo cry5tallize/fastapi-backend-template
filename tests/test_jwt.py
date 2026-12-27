@@ -1,4 +1,3 @@
-import os
 import time
 from datetime import timedelta
 
@@ -23,13 +22,6 @@ from app.utils.jwt import (
 SECRET = "jwt-test-secret-0123456789abcdef0123456789abcdef"
 SECRET_64 = SECRET + "-0123456789abcdef0123456789abcdef-0123456789ab"
 SHORT = timedelta(minutes=5)
-
-
-@pytest.fixture(autouse=True)
-def clean_app_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in list(os.environ):
-        if key.startswith("APP_"):
-            monkeypatch.delenv(key, raising=False)
 
 
 def make_settings(

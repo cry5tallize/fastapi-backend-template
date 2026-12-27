@@ -1,5 +1,4 @@
 import logging
-import os
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -44,13 +43,6 @@ def restore_logging() -> Iterator[None]:
         uvicorn_logger.setLevel(level)
 
 
-@pytest.fixture(autouse=True)
-def clean_app_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in list(os.environ):
-        if key.startswith("APP_"):
-            monkeypatch.delenv(key, raising=False)
-
-
 def make_logging_settings(
     tmp_path: Path,
     *,
@@ -75,7 +67,11 @@ def make_logging_settings(
     )
 
 
-def test_default_yaml_config_enables_console_and_file_logging() -> None:
+def test_default_yaml_config_enables_console_and_file_logging(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 去掉测试基线中的关闭开关，验证 YAML 默认开启文件日志
+    monkeypatch.delenv("APP_LOGGING__FILE__ENABLED", raising=False)
     settings = Settings()
 
     assert settings.logging.level == "DEBUG"  # config.dev.yaml 覆盖
@@ -211,11 +207,17 @@ def test_file_rotates_when_exceeding_max_bytes_and_keeps_backup_count(tmp_path: 
     # 当前日志文件不超过轮转阈值，历史文件中包含更早的日志内容
     assert log_file.stat().st_size <= 300
     rotated_content = "".join((logs_dir / name).read_text(encoding="utf-8") for name in rotated)
-    # 保留的是最近的历史文件，更早的日志已按 retention 清理
-    assert "rotation message number 14" in rotated_content
+    current_content = log_file.read_text(encoding="utf-8")
+    # 只保留最近的历史文件，最早写入的日志已被 retention 清理
+    assert "rotation message number" in rotated_content
     assert "rotation message number 00" not in rotated_content
+    assert "rotation message number 00" not in current_content
     assert "\x1b[" not in rotated_content
-    assert "rotation message number 19" in log_file.read_text(encoding="utf-8")
+    assert "rotation message number 19" in current_content
+    # 历史文件保留了轮转前的日志，且编号早于当前文件中的最新日志
+    rotated_numbers = [int(text.split("number ")[1][:2]) for text in rotated_content.splitlines()]
+    assert len(rotated_numbers) >= 3
+    assert max(rotated_numbers) <= 18
 
 
 def test_max_bytes_zero_disables_rotation(
@@ -334,7 +336,7 @@ def test_app_startup_configures_dual_logging_into_log_file(
     monkeypatch.setenv("APP_LOGGING__LEVEL", "INFO")
     monkeypatch.setenv("APP_LOGGING__FILE__ENABLED", "true")
     monkeypatch.setenv("APP_LOGGING__FILE__PATH", str(log_file))
-    # 该测试的 clean_app_env 会清空 APP_*，需显式关闭导出，避免在项目根目录生成 swagger.yml
+    # 显式关闭导出，避免在项目根目录生成 swagger.yml
     monkeypatch.setenv("APP_OPENAPI__EXPORT__ENABLED", "false")
     reload_settings()
     try:

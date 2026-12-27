@@ -1,5 +1,4 @@
 import json
-import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -14,13 +13,6 @@ from app.core.config import (
     Settings,
     reload_settings,
 )
-
-
-@pytest.fixture(autouse=True)
-def clean_app_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in list(os.environ):
-        if key.startswith("APP_"):
-            monkeypatch.delenv(key, raising=False)
 
 
 @pytest.fixture
@@ -46,7 +38,9 @@ def build_app(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., object]
     reload_settings()
 
 
-def test_default_yaml_openapi_config() -> None:
+def test_default_yaml_openapi_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 去掉测试基线中的关闭开关，验证 YAML 默认开启文档导出
+    monkeypatch.delenv("APP_OPENAPI__EXPORT__ENABLED", raising=False)
     settings = Settings()
 
     assert settings.openapi.ui.enabled is True

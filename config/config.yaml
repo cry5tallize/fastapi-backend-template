@@ -79,6 +79,20 @@ security:
     # AES-256-GCM 对称加密密钥（任意字符串，经 SHA-256 派生为 32 字节密钥）
     secret_key: change-me-in-production-0123456789abcdef0123456789abcdef
 
+# 本地缓存：基于 cachebox（https://github.com/awolverp/cachebox），支持 JSON 文件持久化
+# 同时用于 JWT 吊销名单（jti 黑名单），重启后仍保留未过期的吊销记录
+cache:
+  # 是否持久化到本地 JSON 文件；false 时仅进程内内存缓存
+  persist: true
+  # 相对路径基于项目根目录；该文件由组件自动维护，请勿手工编辑
+  path: data/cache.json
+  # 最大条目数，超出后淘汰最早插入的条目
+  maxsize: 10000
+  # 默认过期时间（秒）；null 表示默认不过期（仅受 maxsize 限制）
+  default_ttl: null
+  # 每次写操作后立即落盘；false 时仅在调用 flush()/close() 时写盘
+  auto_persist: true
+
 # 接口文档：基于 scalar-fastapi（https://github.com/scalar/scalar/tree/main/integrations/fastapi）
 openapi:
   ui:

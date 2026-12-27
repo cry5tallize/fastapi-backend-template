@@ -3,12 +3,14 @@
 import hashlib
 import hmac
 import secrets
+import time
 import uuid
 from datetime import timedelta
 from typing import Any
 
+from app.core import token_store
 from app.core.config import SecuritySettings, Settings, get_settings
-from app.core.exceptions import TokenExpiredError, TokenInvalidError
+from app.core.exceptions import TokenExpiredError, TokenInvalidError, TokenRevokedError
 from app.utils import crypto
 from app.utils import jwt as jwt_utils
 
@@ -29,6 +31,7 @@ __all__ = [
     "decrypt_text",
     "encrypt_text",
     "hash_password",
+    "revoke_token",
     "verify_password",
 ]
 
@@ -119,11 +122,15 @@ def decode_token(
     *,
     expected_type: str | None = None,
     settings: Settings | None = None,
+    check_revoked: bool = True,
 ) -> dict[str, Any]:
     """校验并解析 JWT，返回 payload。
 
-    - 过期抛 TokenExpiredError（HTTP 401），非法/签名错误/类型不符抛 TokenInvalidError（HTTP 401）
+    - 过期抛 TokenExpiredError（HTTP 401）
+    - 非法/签名错误/缺少 jti/类型不符抛 TokenInvalidError（HTTP 401）
+    - 已注销（jti 在吊销名单中）抛 TokenRevokedError（HTTP 401）
     - expected_type 可传 "access" / "refresh" 限制令牌用途，防止刷新令牌被当作访问令牌使用
+    - check_revoked=False 时不检查吊销名单（仅内部注销、刷新流程在明确校验后使用）
     """
     security = _resolve_security(settings).jwt
     try:
@@ -132,7 +139,7 @@ def decode_token(
             security.secret_key.get_secret_value(),
             algorithms=[security.algorithm],
             issuer=security.issuer,
-            require=["sub", "iat", "exp"],
+            require=["sub", "iat", "exp", "jti"],
         )
     except jwt_utils.JWTExpiredError as exc:
         raise TokenExpiredError("Token has expired") from exc
@@ -141,7 +148,32 @@ def decode_token(
 
     if expected_type is not None and payload.get("type") != expected_type:
         raise TokenInvalidError("Invalid token type")
+
+    if check_revoked and token_store.is_jti_revoked(payload["jti"]):
+        raise TokenRevokedError("Token has been revoked")
     return payload
+
+
+def revoke_token(
+    token: str,
+    *,
+    expected_type: str | None = None,
+    settings: Settings | None = None,
+) -> bool:
+    """注销 JWT：把其唯一 ID（jti）写入吊销名单，TTL 设为令牌剩余有效期。
+
+    - 先校验签名、有效期与类型，非法令牌抛出与 decode_token 相同的异常
+    - 已过期或剩余有效期不足 1 毫秒的令牌无需吊销，返回 False
+    - 重复注销同一令牌是幂等的（不会因已吊销而报错），返回 True
+    """
+    payload = decode_token(
+        token,
+        expected_type=expected_type,
+        settings=settings,
+        check_revoked=False,
+    )
+    ttl_seconds = float(payload["exp"]) - time.time()
+    return token_store.revoke_jti(payload["jti"], ttl_seconds)
 
 
 def encrypt_text(plaintext: str, *, settings: Settings | None = None) -> str:
