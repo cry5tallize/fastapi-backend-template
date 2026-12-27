@@ -1,3 +1,4 @@
+import os
 from collections.abc import AsyncIterator
 
 import pytest_asyncio
@@ -5,8 +6,11 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
-import app.models  # noqa: F401  确保模型注册到 Base.metadata
-from app.db.base import Base
+# 测试期间关闭文件日志，避免在项目目录生成 logs/；必须在导入 app.main 之前设置
+os.environ.setdefault("APP_LOGGING__FILE__ENABLED", "false")
+
+import app.models  # noqa: E402, F401  确保模型注册到 Base.metadata
+from app.db.base import Base  # noqa: E402
 from app.db.session import get_db
 from app.main import app
 

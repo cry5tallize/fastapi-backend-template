@@ -14,3 +14,10 @@ database:
     name: fastapi_demo
     # 不要把真实密码写进仓库，使用环境变量覆盖：
     # APP_DATABASE__POSTGRES__PASSWORD=your-password
+
+logging:
+  level: INFO
+  console:
+    colored: false
+  file:
+    backup_count: 10

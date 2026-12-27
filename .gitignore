@@ -14,6 +14,9 @@ data/
 *.db
 *.sqlite3
 
+# 日志
+logs/
+
 # 测试与工具缓存
 .pytest_cache/
 .ruff_cache/

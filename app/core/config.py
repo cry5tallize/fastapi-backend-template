@@ -3,7 +3,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, field_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -81,6 +81,57 @@ class DatabaseSettings(BaseModel):
         return self.url.render_as_string(hide_password=True)
 
 
+class ConsoleLoggingSettings(BaseModel):
+    enabled: bool = True
+    # 仅在终端（TTY）环境下生效，重定向到文件或管道时自动关闭颜色
+    colored: bool = True
+
+
+class FileLoggingSettings(BaseModel):
+    enabled: bool = True
+    # 相对路径基于项目根目录
+    path: str = "logs/app.log"
+    # 单文件最大字节数，超过后轮转；0 表示不按大小轮转
+    max_bytes: int = 10 * 1024 * 1024
+    backup_count: int = 5
+    encoding: str = "utf-8"
+
+    @property
+    def file_path(self) -> Path:
+        path = Path(self.path).expanduser()
+        if not path.is_absolute():
+            path = BASE_DIR / path
+        return path.resolve()
+
+
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+
+
+class LoggingSettings(BaseModel):
+    level: LogLevel = "INFO"
+    # 按日志器名称单独覆盖级别，例如 {"aiosqlite": "WARNING"}
+    loggers: dict[str, LogLevel] = Field(default_factory=dict)
+    format: str = "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
+    date_format: str = "%Y-%m-%d %H:%M:%S"
+    console: ConsoleLoggingSettings = Field(default_factory=ConsoleLoggingSettings)
+    file: FileLoggingSettings = Field(default_factory=FileLoggingSettings)
+
+    @field_validator("level", mode="before")
+    @classmethod
+    def _upper_level(cls, value: Any) -> Any:
+        return value.upper() if isinstance(value, str) else value
+
+    @field_validator("loggers", mode="before")
+    @classmethod
+    def _upper_logger_levels(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                str(name): level.upper() if isinstance(level, str) else level
+                for name, level in value.items()
+            }
+        return value
+
+
 def resolve_config_files() -> list[Path]:
     """返回需要加载的 YAML 配置文件列表，后面的文件通过深度合并覆盖前面的文件。
 
@@ -127,6 +178,7 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     cors_origins: list[str] = ["*"]
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
+    logging: LoggingSettings = Field(default_factory=LoggingSettings)
 
     @classmethod
     def settings_customise_sources(

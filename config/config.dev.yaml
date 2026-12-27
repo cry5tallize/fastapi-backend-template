@@ -1,2 +1,5 @@
 # 开发环境覆盖配置（默认 APP_ENV=dev 时加载）
 debug: true
+
+logging:
+  level: DEBUG

@@ -32,3 +32,30 @@ database:
   max_overflow: 10
   pool_timeout: 30
   pool_recycle: 1800
+
+logging:
+  # 日志级别: DEBUG | INFO | WARNING | ERROR | CRITICAL
+  level: INFO
+  # 按日志器名称单独覆盖级别，避免 DEBUG 模式下第三方库输出过多
+  loggers:
+    asyncio: WARNING
+    aiosqlite: WARNING
+    sqlalchemy.engine: WARNING
+  format: "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
+  date_format: "%Y-%m-%d %H:%M:%S"
+
+  # 控制台输出
+  console:
+    enabled: true
+    # 仅在终端（TTY）中生效，重定向到文件或管道时自动关闭颜色
+    colored: true
+
+  # 文件输出（按大小轮转）
+  file:
+    enabled: true
+    # 相对路径基于项目根目录
+    path: logs/app.log
+    # 单文件最大字节数（10MB），超过后轮转为 app.log.1、app.log.2 ...
+    max_bytes: 10485760
+    backup_count: 5
+    encoding: utf-8
