@@ -1,0 +1,39 @@
+[project]
+name = "fastapi-demo"
+version = "0.1.0"
+description = "A standardized FastAPI web project template"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.168.5",
+    "uvicorn[standard]>=0.58.0",
+    "pydantic-settings[yaml]>=2.16.4",
+    "email-validator>=2.4.0",
+    "sqlalchemy[asyncio]>=2.1.10",
+    "aiosqlite>=0.22.1",
+    "asyncpg>=0.32.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "httpx>=0.29.0",
+    "ruff>=0.17.8",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = [".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "tests"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

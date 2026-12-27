@@ -1,0 +1,16 @@
+# 生产环境配置示例：APP_ENV=prod 时加载，切换为 PostgreSQL
+debug: false
+
+cors_origins:
+  - https://example.com
+
+database:
+  driver: postgres
+  echo: false
+  postgres:
+    host: localhost
+    port: 5432
+    user: postgres
+    name: fastapi_demo
+    # 不要把真实密码写进仓库，使用环境变量覆盖：
+    # APP_DATABASE__POSTGRES__PASSWORD=your-password

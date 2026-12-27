@@ -1,0 +1,34 @@
+# 基础配置：所有环境共享，默认使用 SQLite。
+# 优先级：环境变量(APP_*) > .env > config.<env>.yaml > 本文件 > 代码默认值
+env: dev
+app_name: FastAPI Demo
+app_version: 0.1.0
+debug: false
+api_v1_prefix: /api/v1
+
+cors_origins:
+  - "*"
+
+database:
+  # 可选值: sqlite | postgres
+  driver: sqlite
+  # 打印 SQL 语句（排查问题时开启）
+  echo: false
+
+  sqlite:
+    # 相对路径基于项目根目录；":memory:" 表示内存数据库
+    path: data/fastapi-demo.db
+
+  postgres:
+    host: localhost
+    port: 5432
+    user: postgres
+    password: postgres
+    name: fastapi_demo
+    ssl: false
+
+  # 以下连接池参数仅对 postgres 生效
+  pool_size: 5
+  max_overflow: 10
+  pool_timeout: 30
+  pool_recycle: 1800
