@@ -8,6 +8,7 @@ from app.api.v1.router import api_router
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import get_logger, setup_logging
+from app.core.openapi import setup_openapi
 from app.db.init_db import init_db
 
 logger = get_logger(__name__)
@@ -38,6 +39,9 @@ def create_app() -> FastAPI:
         version=settings.app_version,
         debug=settings.debug,
         lifespan=lifespan,
+        # 关闭内置 Swagger UI 与 ReDoc，文档 UI 统一由 scalar-fastapi 提供
+        docs_url=None,
+        redoc_url=None,
     )
 
     app.add_middleware(
@@ -50,6 +54,8 @@ def create_app() -> FastAPI:
 
     app.include_router(api_router, prefix=settings.api_v1_prefix)
     register_exception_handlers(app)
+    # 注册 Scalar 文档 UI，并按配置导出 OpenAPI 文档（默认 swagger.yml）
+    setup_openapi(app, settings.openapi)
 
     return app
 

@@ -17,7 +17,6 @@ from app.db.session import create_db_engine
 
 @pytest.fixture(autouse=True)
 def clean_app_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """清除宿主机可能存在的 APP_* 环境变量，保证配置测试结果稳定。"""
     for key in list(os.environ):
         if key.startswith("APP_"):
             monkeypatch.delenv(key, raising=False)
@@ -62,6 +61,50 @@ def test_prod_profile_switches_to_postgres_and_env_overrides_password(
     assert "***" in settings.database.safe_url
     assert settings.debug is False
     assert settings.cors_origins == ["https://example.com"]
+
+
+def test_env_overrides_yaml_and_dotenv_with_env_highest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # .env 位于当前工作目录，测试时切换到临时目录，避免影响项目根目录
+    (tmp_path / ".env").write_text(
+        "APP_DEBUG=false\nAPP_LOGGING__LEVEL=ERROR\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    # 只有 .env 时：.env 覆盖 config.dev.yaml 的 debug: true / level: DEBUG
+    from_dotenv = Settings()
+    assert from_dotenv.debug is False
+    assert from_dotenv.logging.level == "ERROR"
+    assert from_dotenv.database.driver == "sqlite"  # 其余字段仍来自 YAML
+
+    # 同时存在真实环境变量时：环境变量优先于 .env
+    monkeypatch.setenv("APP_LOGGING__LEVEL", "WARNING")
+    monkeypatch.setenv("APP_DEBUG", "true")
+    mixed = Settings()
+    assert mixed.logging.level == "WARNING"
+    assert mixed.debug is True
+    assert mixed.database.driver == "sqlite"
+
+
+def test_env_overrides_yaml_partially(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_DEBUG", "false")
+    monkeypatch.setenv("APP_LOGGING__LEVEL", "WARNING")
+    monkeypatch.setenv("APP_DATABASE__DRIVER", "postgres")
+    monkeypatch.setenv("APP_DATABASE__POSTGRES__HOST", "db.internal")
+    monkeypatch.setenv("APP_CORS_ORIGINS", '["https://a.com"]')
+
+    settings = Settings()
+
+    assert settings.debug is False  # 覆盖 config.dev.yaml 的 debug: true
+    assert settings.logging.level == "WARNING"
+    assert settings.database.driver == "postgres"
+    assert settings.database.postgres.host == "db.internal"
+    # 未覆盖的嵌套字段保留 YAML 值
+    assert settings.database.postgres.port == 5432
+    assert settings.database.postgres.name == "fastapi_demo"
+    assert settings.cors_origins == ["https://a.com"]
 
 
 def test_custom_yaml_file_deep_merges_with_base(

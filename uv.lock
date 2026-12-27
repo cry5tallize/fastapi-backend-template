@@ -1,6 +1,11 @@
 version = 1
 revision = 2
 requires-python = ">=3.12"
+resolution-markers = [
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
+    "python_full_version < '3.15' and platform_python_implementation != 'PyPy'",
+    "platform_python_implementation == 'PyPy'",
+]
 
 [[package]]
 name = "aiosqlite"
@@ -182,6 +187,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "loguru" },
     { name = "pydantic-settings", extra = ["yaml"] },
+    { name = "scalar-fastapi" },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -202,6 +208,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.168.5" },
     { name = "loguru", specifier = ">=0.8.0" },
     { name = "pydantic-settings", extras = ["yaml"], specifier = ">=2.16.4" },
+    { name = "scalar-fastapi", specifier = ">=1.15.0" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.10" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.58.0" },
 ]
@@ -743,6 +750,20 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/68/99/0965ccbdb7243221b33c89b9a7a4fbe58b3097794eeef86bd38afd405b47/ruff-0.17.8-py3-none-win32.whl", hash = "sha256:50575bffb2dca4d030675804713f9530aa96d5051af66311d42e5d791c80fdbe", size = 10031236, upload-time = "2026-12-17T17:07:16.763Z" },
     { url = "https://files.pythonhosted.org/packages/78/5d/dea1523ad4c93242561f12253f1abf8007da8f065670190e1262fc6144a5/ruff-0.17.8-py3-none-win_amd64.whl", hash = "sha256:8113402adfdac5d658656755bc8c56f457d28a9396aa6668c97d14df7f6a46d2", size = 10492674, upload-time = "2026-12-17T17:07:19.532Z" },
     { url = "https://files.pythonhosted.org/packages/e8/96/70da578a24876784bc3f79f4b7a1fa1b62e223d5583df41edd8794b23929/ruff-0.17.8-py3-none-win_arm64.whl", hash = "sha256:905fbc444636ab1625d9344b7a73053224a1012d18341d589cdce69b8f924c04", size = 9975276, upload-time = "2026-12-17T17:07:22.226Z" },
+]
+
+[[package]]
+name = "scalar-fastapi"
+version = "1.15.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "pydantic" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/86/22/077cfff247886b7887421f1d8fd414d01b0022309483fa43fc16cdac8189/scalar_fastapi-1.15.0.tar.gz", hash = "sha256:64ccc8ab14e235d9c7a67c10090498f1e485501a42cc44d02571a62d375505aa", size = 13876, upload-time = "2026-12-18T13:03:38.783Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/11/93/3114b822ae57e33332f0cea08ce3189b6ef411572de4612c6ed9e3932235/scalar_fastapi-1.15.0-py3-none-any.whl", hash = "sha256:01493081d3ad8668d6b7aafb16d78d987d5104b97a901f7c48905a5c22cb6a05", size = 10062, upload-time = "2026-12-18T13:03:37.601Z" },
 ]
 
 [[package]]

@@ -136,6 +136,50 @@ class LoggingSettings(BaseModel):
         return value
 
 
+class OpenAPIUISettings(BaseModel):
+    # 是否开启在线接口文档 UI（基于 scalar-fastapi）
+    enabled: bool = True
+    # 文档 UI 访问路径
+    path: str = "/scalar"
+    # 浏览器标签页标题；为空时使用 app_name
+    title: str | None = None
+    # Scalar 主题：default | moon | purple | kepler | saturn | mars | ...
+    theme: str = "default"
+    layout: Literal["modern", "classic"] = "modern"
+    dark_mode: bool = False
+    show_sidebar: bool = True
+    default_open_all_tags: bool = False
+
+    @field_validator("path")
+    @classmethod
+    def _normalize_path(cls, value: str) -> str:
+        value = value.strip()
+        return value if value.startswith("/") else f"/{value}"
+
+
+class OpenAPIExportSettings(BaseModel):
+    # 应用创建时是否自动导出 OpenAPI 文档
+    enabled: bool = True
+    # 导出路径：相对路径基于项目根目录；.json 后缀输出 JSON，其余输出 YAML
+    path: str = "swagger.yml"
+
+    @property
+    def file_path(self) -> Path:
+        path = Path(self.path).expanduser()
+        if not path.is_absolute():
+            path = BASE_DIR / path
+        return path.resolve()
+
+    @property
+    def format(self) -> Literal["yaml", "json"]:
+        return "json" if self.file_path.suffix.lower() == ".json" else "yaml"
+
+
+class OpenAPISettings(BaseModel):
+    ui: OpenAPIUISettings = Field(default_factory=OpenAPIUISettings)
+    export: OpenAPIExportSettings = Field(default_factory=OpenAPIExportSettings)
+
+
 def resolve_config_files() -> list[Path]:
     """返回需要加载的 YAML 配置文件列表，后面的文件通过深度合并覆盖前面的文件。
 
@@ -172,6 +216,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="APP_",
         env_nested_delimiter="__",
+        # 可选：项目根目录存在 .env 时加载，优先级低于真实环境变量、高于 YAML
+        env_file=".env",
+        env_file_encoding="utf-8",
         extra="ignore",
     )
 
@@ -183,6 +230,7 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["*"]
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
+    openapi: OpenAPISettings = Field(default_factory=OpenAPISettings)
 
     @classmethod
     def settings_customise_sources(
@@ -193,7 +241,7 @@ class Settings(BaseSettings):
         dotenv_settings: PydanticBaseSettingsSource,
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
-        # 优先级从高到低：显式传参 > 环境变量 > YAML 配置文件 > secrets 文件
+        # 优先级从高到低：显式传参 > 环境变量 > .env 文件 > YAML 配置文件 > secrets 文件
         return (
             init_settings,
             env_settings,

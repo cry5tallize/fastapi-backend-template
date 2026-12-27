@@ -17,6 +17,11 @@ data/
 # 日志
 logs/
 
+# 自动生成的接口文档
+/swagger.yml
+/openapi.yaml
+/openapi.json
+
 # 测试与工具缓存
 .pytest_cache/
 .ruff_cache/

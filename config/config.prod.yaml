@@ -21,3 +21,10 @@ logging:
     colored: false
   file:
     backup_count: 10
+
+# 生产环境默认关闭在线文档 UI 与文档导出，需要时按需开启
+openapi:
+  ui:
+    enabled: false
+  export:
+    enabled: false

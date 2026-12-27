@@ -61,3 +61,27 @@ logging:
     # 保留的历史日志文件数量（loguru retention）
     backup_count: 5
     encoding: utf-8
+
+# 接口文档：基于 scalar-fastapi（https://github.com/scalar/scalar/tree/main/integrations/fastapi）
+openapi:
+  ui:
+    # 是否开启在线接口文档 UI；关闭后 /scalar 不可访问（/openapi.json 仍保留）
+    enabled: true
+    # 文档 UI 访问路径
+    path: /scalar
+    # 浏览器标签页标题；留空或删除则使用 app_name
+    title: FastAPI Demo
+    # Scalar 主题：default | moon | purple | kepler | saturn | mars | bluePlanet | ...
+    theme: default
+    # 布局：modern | classic
+    layout: modern
+    dark_mode: false
+    show_sidebar: true
+    default_open_all_tags: false
+
+  export:
+    # 应用创建时自动导出 OpenAPI 文档（默认接口开发生成，可用于导入 Apifox/Postman 或代码生成）
+    enabled: true
+    # 导出路径：相对路径基于项目根目录；.json 后缀输出 JSON，其余输出 YAML
+    # 可改为 openapi.yaml、openapi.json 等
+    path: swagger.yml
