@@ -1,5 +1,7 @@
 # fastapi-demo
 
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+
 基于 FastAPI + SQLAlchemy(async) + Pydantic v2 的规范化 Web 项目模板：使用 YAML 管理配置，默认 SQLite，可一行配置切换 PostgreSQL，内置基于 loguru 的控制台 + 文件双写日志，接口文档使用 Scalar（scalar-fastapi）并支持自动导出 OpenAPI 文档，提供时间、JWT（含注销吊销）、加解密、编解码、脱敏等常用工具函数，以及基于 cachebox + JSON 持久化的通用本地缓存组件。
 
 ## 项目结构
@@ -45,6 +47,7 @@ fastapi-demo/
 ├── tests/                      # pytest + httpx 异步测试
 ├── pyproject.toml              # 依赖与工具配置（uv / ruff / pytest）
 ├── uv.lock
+├── LICENSE                     # MIT + No Capture License（MITNC-1.1）
 └── README.md
 ```
 
@@ -600,3 +603,12 @@ cache.clear()  # 清空（同时清空 JSON 文件）
 
 - 使用 Alembic 管理数据库迁移，替代启动时的 `create_all`。
 - 新增业务模块时，按 `model -> schema -> repository -> service -> endpoint` 顺序添加，并在 `app/api/v1/router.py` 注册路由。
+
+## License
+
+本项目采用 [MIT + No Capture License（MITNC-1.1）](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)，完整条款见仓库根目录的 [`LICENSE`](LICENSE) 文件（`SPDX-License-Identifier: LicenseRef-MITNC-1.1`），`pyproject.toml` 中已按 PEP 639 声明 `license = "LicenseRef-MITNC-1.1"` 与 `license-files = ["LICENSE"]`。
+
+- 这是 **source-available** 许可证，并非 OSI 开源许可证（GitHub 上显示为 `Other`）。
+- 对非排除主体（Excluded Party）授予与 MIT 同等的使用、复制、修改、合并、发布、分发、再许可和销售权利；商业使用、fork 与转售均免费。
+- 排除主体指：在公开第三方作品上训练通用大模型，并（一）对公众限制或降级合法科研/软件/安全/AI 研究能力而内部模型不受限，或（二）将前沿模型或能力档位只开放给邀请制/筛选制/政府指定/独家合作方而不向公众提供同等能力的主体。停止相关行为并连续 30 天可公开验证后，权利自动恢复。
+- 再分发时必须保留版权声明、完整许可证文本与 SPDX 标识；排除主体不获得任何授权。
