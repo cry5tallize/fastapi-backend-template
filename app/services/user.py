@@ -53,9 +53,10 @@ class UserService:
         username: str,
         exclude_id: int | None = None,
     ) -> None:
-        existing_email = await self.repo.get_by_email(email)
+        # 软删除的记录仍占用唯一索引（email / username），因此唯一性校验包含已删除记录
+        existing_email = await self.repo.get_by_email(email, include_deleted=True)
         if existing_email is not None and existing_email.id != exclude_id:
             raise ConflictError("Email already registered")
-        existing_username = await self.repo.get_by_username(username)
+        existing_username = await self.repo.get_by_username(username, include_deleted=True)
         if existing_username is not None and existing_username.id != exclude_id:
             raise ConflictError("Username already taken")

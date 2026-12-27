@@ -1,6 +1,6 @@
 # fastapi-demo
 
-基于 FastAPI + SQLAlchemy(async) + Pydantic v2 的规范化 Web 项目模板：使用 YAML 管理配置，默认 SQLite，可一行配置切换 PostgreSQL，内置控制台 + 文件双写日志。
+基于 FastAPI + SQLAlchemy(async) + Pydantic v2 的规范化 Web 项目模板：使用 YAML 管理配置，默认 SQLite，可一行配置切换 PostgreSQL，内置基于 loguru 的控制台 + 文件双写日志。
 
 ## 项目结构
 
@@ -15,11 +15,13 @@ fastapi-demo/
 │   │       └── endpoints/      # 接口层：health.py、users.py
 │   ├── core/
 │   │   ├── config.py           # YAML + 环境变量配置（pydantic-settings）
-│   │   ├── logging.py          # 日志封装：控制台 + 文件双写、轮转、彩色输出
+│   │   ├── logging.py          # 日志封装（loguru）：控制台 + 文件双写、轮转、彩色输出
+│   │   ├── clock.py            # now_ms()：UTC 毫秒时间戳（13 位）
 │   │   ├── exceptions.py       # 业务异常与统一异常处理
 │   │   └── security.py         # 密码哈希等安全工具
 │   ├── db/
 │   │   ├── base.py             # ORM 基类
+│   │   ├── mixins.py           # TimestampMixin（毫秒时间戳）+ SoftDeleteMixin（软删除）
 │   │   ├── session.py          # 按驱动创建异步引擎 + 会话依赖 get_db
 │   │   └── init_db.py          # 开发环境建表
 │   ├── models/                 # SQLAlchemy ORM 模型
@@ -143,27 +145,27 @@ Windows PowerShell 设置环境变量：`$env:APP_ENV = "prod"`。
 
 > 密码请勿写入仓库：生产环境通过 `APP_DATABASE__POSTGRES__PASSWORD` 注入，日志中通过 `database.safe_url` 输出脱敏连接串。
 
-## 日志
+## 日志（loguru）
 
-`app/core/logging.py` 封装了日志系统，`create_app()` 中调用 `setup_logging()` 完成初始化，支持控制台 + 文件双写：
+`app/core/logging.py` 基于 [loguru](https://github.com/Delgan/loguru) 封装日志系统，`create_app()` 中调用 `setup_logging()` 完成初始化，支持控制台 + 文件双写：
 
 - 控制台：输出到 stdout，在终端中按级别着色（`colored: true`），重定向到文件或管道时自动关闭颜色；支持 `NO_COLOR` 环境变量禁用颜色。
-- 文件：输出到 `logs/app.log`（UTF-8），超过 `max_bytes` 后轮转为 `app.log.1`、`app.log.2` …，最多保留 `backup_count` 个备份；设置 `max_bytes: 0` 可关闭按大小轮转。
-- 接管 uvicorn：`uvicorn`、`uvicorn.error`、`uvicorn.access` 日志统一走根日志器，启动信息和访问日志同样双写。
-- 幂等：重复调用 `setup_logging()` 会先移除上次创建的 handler，不会重复输出。
-- 支持按日志器单独覆盖级别，避免 `DEBUG` 模式下第三方库刷屏。
+- 文件：输出到 `logs/app.log`（UTF-8），超过 `max_bytes` 后由 loguru 轮转为 `app.<时间戳>.log`，最多保留 `backup_count` 个历史文件（loguru retention）；设置 `max_bytes: 0` 可关闭轮转。
+- 接管 uvicorn 与标准库 logging：通过 `InterceptHandler` 转发到 loguru，`uvicorn`、`uvicorn.error`、`uvicorn.access` 以及 SQLAlchemy 等第三方库的日志同样双写，并保留原日志器名称。
+- 幂等：每次调用 `setup_logging()` 会先移除全部旧 sink 再重新添加，不会重复输出。
+- 支持按日志器名称单独覆盖级别，避免 `DEBUG` 模式下第三方库刷屏。
 
 配置位于 `config/config.yaml`（`config.dev.yaml` 将级别覆盖为 `DEBUG`）：
 
 ```yaml
 logging:
   level: INFO                 # DEBUG | INFO | WARNING | ERROR | CRITICAL
-  loggers:                    # 按日志器名称覆盖级别
+  loggers:                    # 按日志器名称覆盖级别，最长前缀优先
     asyncio: WARNING
     aiosqlite: WARNING
     sqlalchemy.engine: WARNING
-  format: "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
-  date_format: "%Y-%m-%d %H:%M:%S"
+  # loguru 格式模板，支持 <green> 等颜色标签（colorize=false 时标签会被自动移除）
+  format: "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level:<8}</level> | <cyan>{name}</cyan> | <level>{message}</level>"
   console:
     enabled: true
     colored: true
@@ -171,17 +173,22 @@ logging:
     enabled: true
     path: logs/app.log        # 相对路径基于项目根目录
     max_bytes: 10485760       # 10MB，0 表示不轮转
-    backup_count: 5
+    backup_count: 5           # 保留的历史日志文件数量
     encoding: utf-8
 ```
 
-业务代码中这样使用：
+业务代码中这样使用（loguru 使用 `{}` 占位符，而不是 `%s`）：
 
 ```python
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
-logger.info("user %s created", user.id)
+logger.info("user {} created", user.id)
+
+# 也可以直接使用 loguru 原生 logger（{name} 自动取当前模块名）
+from loguru import logger as loguru_logger
+
+loguru_logger.info("order {} paid", order_id)
 ```
 
 也可以只关闭其中一路输出：`APP_LOGGING__CONSOLE__ENABLED=false`（仅写文件）或 `APP_LOGGING__FILE__ENABLED=false`（仅写控制台）。
@@ -196,6 +203,65 @@ logger.info("user %s created", user.id)
 | GET | `/api/v1/users/{user_id}` | 用户详情 |
 | PATCH | `/api/v1/users/{user_id}` | 更新用户 |
 | DELETE | `/api/v1/users/{user_id}` | 删除用户 |
+
+## 时间字段约定（毫秒时间戳）
+
+项目内所有时间字段统一使用 **UTC 毫秒时间戳（13 位整数）**，不使用 `DATETIME` / 字符串：
+
+- 数据库：列为 `BIGINT`，由 `app/db/mixins.py` 的 `TimestampMixin` 提供 `created_at`、`updated_at`；新模型直接继承即可：
+  ```python
+  from app.db.base import Base
+  from app.db.mixins import TimestampMixin
+
+
+  class Order(TimestampMixin, Base):
+      __tablename__ = "orders"
+      ...
+  ```
+  `created_at` 在插入时由 `now_ms()` 生成，`updated_at` 在插入与每次 UPDATE 时自动刷新（Python 侧生成，SQLite 与 PostgreSQL 行为一致，无时区差异）。
+- 接口：`created_at`、`updated_at` 同样返回 13 位毫秒整数，例如：
+  ```json
+  {
+    "id": 1,
+    "email": "alice@example.com",
+    "username": "alice",
+    "is_active": true,
+    "created_at": 1766822407123,
+    "updated_at": 1766822407123
+  }
+  ```
+- 生成当前时间：`from app.core.clock import now_ms`。
+- 排序、范围查询直接按整数比较即可；前端 `new Date(timestamp)` 可直接解析为毫秒时间。
+
+> 注意：`users` 表的时间列类型已从 `DATETIME` 改为 `BIGINT`，开发环境如果保留着旧版 `data/fastapi-demo.db`，请删除后重新启动（或使用 Alembic 迁移）。
+
+## 软删除（SoftDeleteMixin）
+
+`app/db/mixins.py` 的 `SoftDeleteMixin` 为模型提供软删除能力，`User` 已接入：
+
+- `deleted_at`：`BIGINT NOT NULL`，默认 `-1` 表示未删除；删除后写入该次删除的 UTC 毫秒时间戳（13 位整数）。
+- `is_deleted`：属性，`deleted_at != -1` 时为 `True`。
+- `soft_delete()`：标记删除；已删除时重复调用不会覆盖首次删除时间。
+- `restore()`：恢复为未删除（`deleted_at` 重置为 `-1`）。
+- `not_deleted()`：类方法，返回查询条件 `Model.deleted_at == -1`。
+
+```python
+from app.db.base import Base
+from app.db.mixins import SoftDeleteMixin, TimestampMixin
+
+
+class Order(TimestampMixin, SoftDeleteMixin, Base):
+    __tablename__ = "orders"
+    ...
+```
+
+使用约定：
+
+- 查询时需要自行加上 `Model.not_deleted()` 过滤条件，否则会查出已软删除的记录。示例仓库 `UserRepository` 的 `get`、`list`、`get_by_email`、`get_by_username` 默认都会过滤，`include_deleted=True` 时才包含已删除记录。
+- `UserRepository.delete()` 现在执行软删除（更新 `deleted_at`），不再物理删除；被删除用户调用详情/更新/删除接口都会返回 404，列表中也不再出现。
+- 被软删除的用户记录仍占用 `email` / `username` 唯一索引，重新注册相同邮箱或用户名会返回 409（业务层已做校验，不会抛数据库异常）。如果后续希望删除后可以复用邮箱，需要调整唯一约束策略（如改为部分唯一索引或删除时改写唯一字段）。
+- 恢复示例（在 Service / 脚本中）：`user = await repo.get_by_email(email, include_deleted=True); user.restore(); await session.commit()`。
+- 如需物理删除，可对已软删除记录直接执行 `await session.delete(user)`。
 
 ## 错误响应格式
 
