@@ -62,6 +62,23 @@ logging:
     backup_count: 5
     encoding: utf-8
 
+# 安全相关：JWT 与对称加密
+# 生产环境务必通过环境变量注入密钥：
+#   APP_SECURITY__JWT__SECRET_KEY / APP_SECURITY__CRYPTO__SECRET_KEY
+security:
+  jwt:
+    # 签名密钥；默认值仅用于本地开发，生产环境必须用环境变量覆盖
+    # HS256 建议 >= 32 字节，HS512 建议 >= 64 字节
+    secret_key: change-me-in-production-0123456789abcdef0123456789abcdef
+    # 仅支持 HMAC 系列：HS256 | HS384 | HS512
+    algorithm: HS256
+    access_token_expire_minutes: 30
+    refresh_token_expire_days: 7
+    issuer: fastapi-demo
+  crypto:
+    # AES-256-GCM 对称加密密钥（任意字符串，经 SHA-256 派生为 32 字节密钥）
+    secret_key: change-me-in-production-0123456789abcdef0123456789abcdef
+
 # 接口文档：基于 scalar-fastapi（https://github.com/scalar/scalar/tree/main/integrations/fastapi）
 openapi:
   ui:

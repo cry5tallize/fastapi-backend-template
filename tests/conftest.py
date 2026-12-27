@@ -11,10 +11,11 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import StaticPool
 
-# 测试期间关闭文件日志与 OpenAPI 导出，避免在项目目录生成 logs/、swagger.yml；
-# 必须在导入 app.main 之前设置
+# 测试期间关闭文件日志与 OpenAPI 导出、数据库使用内存模式，避免在项目目录生成
+# logs/、swagger.yml、data/；必须在导入 app.main 之前设置
 os.environ.setdefault("APP_LOGGING__FILE__ENABLED", "false")
 os.environ.setdefault("APP_OPENAPI__EXPORT__ENABLED", "false")
+os.environ.setdefault("APP_DATABASE__SQLITE__PATH", ":memory:")
 
 import app.models  # noqa: E402, F401  确保模型注册到 Base.metadata
 from app.db.base import Base  # noqa: E402

@@ -334,6 +334,8 @@ def test_app_startup_configures_dual_logging_into_log_file(
     monkeypatch.setenv("APP_LOGGING__LEVEL", "INFO")
     monkeypatch.setenv("APP_LOGGING__FILE__ENABLED", "true")
     monkeypatch.setenv("APP_LOGGING__FILE__PATH", str(log_file))
+    # 该测试的 clean_app_env 会清空 APP_*，需显式关闭导出，避免在项目根目录生成 swagger.yml
+    monkeypatch.setenv("APP_OPENAPI__EXPORT__ENABLED", "false")
     reload_settings()
     try:
         create_app()

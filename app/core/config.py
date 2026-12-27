@@ -136,6 +136,32 @@ class LoggingSettings(BaseModel):
         return value
 
 
+JWTAlgorithm = Literal["HS256", "HS384", "HS512"]
+
+
+# 默认占位密钥，长度 >= 64 字节以满足 HS512 的推荐密钥长度；生产环境必须通过环境变量覆盖
+_DEFAULT_JWT_SECRET = "change-me-in-production-0123456789abcdef0123456789abcdef"
+
+
+class JWTSettings(BaseModel):
+    secret_key: SecretStr = SecretStr(_DEFAULT_JWT_SECRET)
+    # 仅支持 HMAC 系列算法（单密钥签发与校验）；生产环境请通过环境变量注入 secret_key
+    algorithm: JWTAlgorithm = "HS256"
+    access_token_expire_minutes: int = 30
+    refresh_token_expire_days: int = 7
+    issuer: str | None = "fastapi-demo"
+
+
+class CryptoSettings(BaseModel):
+    # 对称加密（AES-256-GCM）密钥，任意字符串会经 SHA-256 派生为 32 字节密钥
+    secret_key: SecretStr = SecretStr(_DEFAULT_JWT_SECRET)
+
+
+class SecuritySettings(BaseModel):
+    jwt: JWTSettings = Field(default_factory=JWTSettings)
+    crypto: CryptoSettings = Field(default_factory=CryptoSettings)
+
+
 class OpenAPIUISettings(BaseModel):
     # 是否开启在线接口文档 UI（基于 scalar-fastapi）
     enabled: bool = True
@@ -230,6 +256,7 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["*"]
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
+    security: SecuritySettings = Field(default_factory=SecuritySettings)
     openapi: OpenAPISettings = Field(default_factory=OpenAPISettings)
 
     @classmethod
@@ -272,4 +299,6 @@ def dump_settings(settings: Settings) -> dict[str, Any]:
     data = settings.model_dump(mode="json")
     data["database"]["postgres"]["password"] = "***"
     data["database"]["url"] = settings.database.safe_url
+    data["security"]["jwt"]["secret_key"] = "***"
+    data["security"]["crypto"]["secret_key"] = "***"
     return data

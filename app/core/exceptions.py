@@ -37,6 +37,19 @@ class ConflictError(AppError):
     code = "conflict"
 
 
+class UnauthorizedError(AppError):
+    status_code = status.HTTP_401_UNAUTHORIZED
+    code = "unauthorized"
+
+
+class TokenExpiredError(UnauthorizedError):
+    code = "token_expired"
+
+
+class TokenInvalidError(UnauthorizedError):
+    code = "invalid_token"
+
+
 def _error_body(code: str, message: str, detail: Any = None) -> dict[str, Any]:
     body: dict[str, Any] = {"code": code, "message": message}
     if detail is not None:
