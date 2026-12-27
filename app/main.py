@@ -17,7 +17,7 @@ logger = get_logger(__name__)
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     logger.info(
-        "Starting %s (env=%s, debug=%s) with database %s",
+        "Starting {} (env={}, debug={}) with database {}",
         settings.app_name,
         settings.env,
         settings.debug,

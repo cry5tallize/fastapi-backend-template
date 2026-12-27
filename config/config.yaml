@@ -33,6 +33,7 @@ database:
   pool_timeout: 30
   pool_recycle: 1800
 
+# 日志基于 loguru：https://github.com/Delgan/loguru
 logging:
   # 日志级别: DEBUG | INFO | WARNING | ERROR | CRITICAL
   level: INFO
@@ -41,8 +42,8 @@ logging:
     asyncio: WARNING
     aiosqlite: WARNING
     sqlalchemy.engine: WARNING
-  format: "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
-  date_format: "%Y-%m-%d %H:%M:%S"
+  # loguru 格式模板：支持 {time} {level} {name} {message} 等字段与 <green> 等颜色标签
+  format: "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level:<8}</level> | <cyan>{name}</cyan> | <level>{message}</level>"
 
   # 控制台输出
   console:
@@ -55,7 +56,8 @@ logging:
     enabled: true
     # 相对路径基于项目根目录
     path: logs/app.log
-    # 单文件最大字节数（10MB），超过后轮转为 app.log.1、app.log.2 ...
+    # 单文件最大字节数（10MB），超过后由 loguru 轮转为 app.<时间戳>.log
     max_bytes: 10485760
+    # 保留的历史日志文件数量（loguru retention）
     backup_count: 5
     encoding: utf-8

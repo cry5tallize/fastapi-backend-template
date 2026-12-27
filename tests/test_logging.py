@@ -1,11 +1,12 @@
 import logging
 import os
 from collections.abc import Iterator
-from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 import pytest
+from loguru import logger as loguru_logger
 
+import app.core.logging as logging_module
 from app.core.config import (
     BASE_DIR,
     ConsoleLoggingSettings,
@@ -13,14 +14,14 @@ from app.core.config import (
     LoggingSettings,
     Settings,
 )
-from app.core.logging import ColorFormatter, get_logger, setup_logging
+from app.core.logging import InterceptHandler, get_logger, setup_logging
 
 UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
 
 
 @pytest.fixture(autouse=True)
 def restore_logging() -> Iterator[None]:
-    """保存并恢复根日志器与 uvicorn 日志器状态，避免测试之间互相污染。"""
+    """测试结束后移除 loguru sink 并恢复标准库 logging 状态，避免互相污染。"""
     root = logging.getLogger()
     saved_root_handlers = list(root.handlers)
     saved_root_level = root.level
@@ -33,10 +34,7 @@ def restore_logging() -> Iterator[None]:
         for name in UVICORN_LOGGERS
     }
     yield
-    for handler in list(root.handlers):
-        if handler not in saved_root_handlers:
-            root.removeHandler(handler)
-            handler.close()
+    loguru_logger.remove()
     root.handlers[:] = saved_root_handlers
     root.setLevel(saved_root_level)
     for name, (handlers, propagate, level) in saved_uvicorn.items():
@@ -77,11 +75,6 @@ def make_logging_settings(
     )
 
 
-def flush_handlers() -> None:
-    for handler in logging.getLogger().handlers:
-        handler.flush()
-
-
 def test_default_yaml_config_enables_console_and_file_logging() -> None:
     settings = Settings()
 
@@ -96,6 +89,9 @@ def test_default_yaml_config_enables_console_and_file_logging() -> None:
     assert settings.logging.loggers["asyncio"] == "WARNING"
     assert settings.logging.loggers["aiosqlite"] == "WARNING"
     assert settings.logging.loggers["sqlalchemy.engine"] == "WARNING"
+    assert "{time:YYYY-MM-DD HH:mm:ss}" in settings.logging.format
+    assert "{level:<8}" in settings.logging.format
+    assert "{name}" in settings.logging.format
 
 
 def test_logging_level_accepts_lowercase() -> None:
@@ -116,7 +112,6 @@ def test_per_logger_level_overrides_root_level(
     get_logger("tests.noisy").warning("noisy warning stays")
     get_logger("tests.app").debug("app debug filtered by root INFO")
     get_logger("tests.app").info("app info stays")
-    flush_handlers()
 
     out = capsys.readouterr().out
     assert "noisy info should be filtered" not in out
@@ -130,43 +125,31 @@ def test_setup_logging_writes_console_and_file(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     settings, log_file = make_logging_settings(tmp_path)
-    setup_logging(settings)
+    sink_ids = setup_logging(settings)
+    assert len(sink_ids) == 2
 
     logger = get_logger("tests.demo")
     logger.info("hello dual logging")
     logger.warning("careful now")
-    flush_handlers()
 
     captured = capsys.readouterr()
-    assert "hello dual logging" in captured.out
     assert "| INFO     | tests.demo | hello dual logging" in captured.out
     assert "| WARNING  | tests.demo | careful now" in captured.out
     assert captured.err == ""  # 全部走 stdout，不会混入 stderr
 
     assert log_file.is_file()
     content = log_file.read_text(encoding="utf-8")
-    assert "hello dual logging" in content
+    assert "| INFO     | tests.demo | hello dual logging" in content
     assert "| WARNING  | tests.demo | careful now" in content
+    assert "\x1b[" not in content  # 文件输出不包含颜色控制符
 
 
 def test_setup_logging_is_idempotent(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     settings, log_file = make_logging_settings(tmp_path)
     setup_logging(settings)
-    root = logging.getLogger()
-    first_handler_count = len(root.handlers)
-    first_file_handlers = [h for h in root.handlers if isinstance(h, RotatingFileHandler)]
-
     setup_logging(settings)
-    assert len(root.handlers) == first_handler_count
-    second_file_handlers = [h for h in root.handlers if isinstance(h, RotatingFileHandler)]
-    assert len(second_file_handlers) == 1
-    # 上一次创建的 handler 已被关闭并移除
-    assert len(first_file_handlers) == 1
-    assert first_file_handlers[0] is not second_file_handlers[0]
-    assert first_file_handlers[0].stream is None
 
     get_logger("tests.demo").info("logged once")
-    flush_handlers()
 
     captured = capsys.readouterr()
     assert captured.out.count("logged once") == 1
@@ -177,11 +160,11 @@ def test_file_disabled_does_not_create_log_file(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     settings, log_file = make_logging_settings(tmp_path, file=False)
-    setup_logging(settings)
+    sink_ids = setup_logging(settings)
 
     get_logger("tests.demo").info("console only")
-    flush_handlers()
 
+    assert len(sink_ids) == 1
     assert "console only" in capsys.readouterr().out
     assert not log_file.exists()
 
@@ -190,71 +173,66 @@ def test_console_disabled_writes_file_only(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     settings, log_file = make_logging_settings(tmp_path, console=False)
-    setup_logging(settings)
+    sink_ids = setup_logging(settings)
 
     get_logger("tests.demo").error("file only")
-    flush_handlers()
 
+    assert len(sink_ids) == 1
     assert capsys.readouterr().out == ""
     assert "file only" in log_file.read_text(encoding="utf-8")
 
 
 def test_both_disabled_is_silent(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     settings, log_file = make_logging_settings(tmp_path, console=False, file=False)
-    setup_logging(settings)
+    sink_ids = setup_logging(settings)
 
     get_logger("tests.demo").error("should be silent")
-    flush_handlers()
 
     captured = capsys.readouterr()
+    assert sink_ids == []
     assert captured.out == ""
     assert captured.err == ""
     assert not log_file.exists()
-    null_handlers = [
-        handler for handler in logging.getLogger().handlers if type(handler) is logging.NullHandler
-    ]
-    assert len(null_handlers) == 1
 
 
-def test_file_handler_rotates_when_exceeding_max_bytes(tmp_path: Path) -> None:
+def test_file_rotates_when_exceeding_max_bytes_and_keeps_backup_count(tmp_path: Path) -> None:
     settings, log_file = make_logging_settings(tmp_path, max_bytes=300, backup_count=2)
     setup_logging(settings)
 
-    rotating_handlers = [
-        handler
-        for handler in logging.getLogger().handlers
-        if isinstance(handler, RotatingFileHandler) and handler.baseFilename == str(log_file)
-    ]
-    assert len(rotating_handlers) == 1
-    assert rotating_handlers[0].maxBytes == 300
-    assert rotating_handlers[0].backupCount == 2
+    logger = get_logger("tests.rotation")
+    for index in range(20):
+        logger.info("rotation message number {:02d} with some padding to fill the file", index)
+
+    logs_dir = log_file.parent
+    rotated = sorted(p.name for p in logs_dir.iterdir() if p.name != "app.log")
+    assert log_file.exists()
+    assert len(rotated) == 2  # 最多保留 backup_count 个历史文件
+    assert all(name.startswith("app.") and name.endswith(".log") for name in rotated)
+    # 当前日志文件不超过轮转阈值，历史文件中包含更早的日志内容
+    assert log_file.stat().st_size <= 300
+    rotated_content = "".join((logs_dir / name).read_text(encoding="utf-8") for name in rotated)
+    # 保留的是最近的历史文件，更早的日志已按 retention 清理
+    assert "rotation message number 14" in rotated_content
+    assert "rotation message number 00" not in rotated_content
+    assert "\x1b[" not in rotated_content
+    assert "rotation message number 19" in log_file.read_text(encoding="utf-8")
+
+
+def test_max_bytes_zero_disables_rotation(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings, log_file = make_logging_settings(tmp_path, max_bytes=0, backup_count=0)
+    setup_logging(settings)
 
     logger = get_logger("tests.rotation")
     for index in range(20):
-        logger.info("rotation message number %02d with some padding to fill the file", index)
-    flush_handlers()
+        logger.info("no rotation message {:02d} with padding to exceed 300 bytes easily", index)
 
-    assert log_file.exists()
-    assert (tmp_path / "logs" / "app.log.1").exists()
-    # backup_count=2，最多保留 2 个备份
-    assert not (tmp_path / "logs" / "app.log.3").exists()
-
-
-def test_max_bytes_zero_uses_plain_file_handler(tmp_path: Path) -> None:
-    settings, log_file = make_logging_settings(tmp_path, max_bytes=0)
-    setup_logging(settings)
-
-    file_handlers = [
-        handler
-        for handler in logging.getLogger().handlers
-        if type(handler) is logging.FileHandler and handler.baseFilename == str(log_file)
-    ]
-    assert len(file_handlers) == 1
-    assert not isinstance(file_handlers[0], RotatingFileHandler)
-
-    get_logger("tests.demo").info("no rotation")
-    flush_handlers()
-    assert "no rotation" in log_file.read_text(encoding="utf-8")
+    files = [p.name for p in log_file.parent.iterdir()]
+    assert files == ["app.log"]
+    content = log_file.read_text(encoding="utf-8")
+    assert "no rotation message 00" in content
+    assert "no rotation message 19" in content
 
 
 def test_uvicorn_loggers_are_captured_by_console_and_file(
@@ -263,17 +241,38 @@ def test_uvicorn_loggers_are_captured_by_console_and_file(
     settings, log_file = make_logging_settings(tmp_path)
     setup_logging(settings)
 
-    uvicorn_logger = logging.getLogger("uvicorn.access")
-    uvicorn_logger.info("GET /api/v1/health 200")
-    flush_handlers()
+    logging.getLogger("uvicorn.access").info("GET /api/v1/health 200")
 
     captured = capsys.readouterr()
+    assert "uvicorn.access" in captured.out
     assert "GET /api/v1/health 200" in captured.out
+    assert "uvicorn.access" in log_file.read_text(encoding="utf-8")
     assert "GET /api/v1/health 200" in log_file.read_text(encoding="utf-8")
+
+    root = logging.getLogger()
+    assert any(isinstance(handler, InterceptHandler) for handler in root.handlers)
     for name in UVICORN_LOGGERS:
         logger = logging.getLogger(name)
         assert logger.propagate is True
         assert logger.handlers == []
+        assert logger.level == logging.NOTSET
+
+
+def test_stdlib_third_party_loggers_respect_per_logger_override(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings, log_file = make_logging_settings(tmp_path)
+    settings.loggers = {"tests.stdlib": "WARNING"}
+    setup_logging(settings)
+
+    stdlib_logger = logging.getLogger("tests.stdlib")
+    stdlib_logger.info("stdlib info should be filtered")
+    stdlib_logger.warning("stdlib warning stays")
+
+    out = capsys.readouterr().out
+    assert "stdlib info should be filtered" not in out
+    assert "| WARNING  | tests.stdlib | stdlib warning stays" in out
+    assert "stdlib warning stays" in log_file.read_text(encoding="utf-8")
 
 
 def test_root_level_filters_low_level_messages(tmp_path: Path) -> None:
@@ -283,28 +282,51 @@ def test_root_level_filters_low_level_messages(tmp_path: Path) -> None:
     logger = get_logger("tests.demo")
     logger.debug("hidden debug message")
     logger.info("visible info message")
-    flush_handlers()
 
     content = log_file.read_text(encoding="utf-8")
     assert "hidden debug message" not in content
     assert "visible info message" in content
 
 
-def test_color_formatter_wraps_line_by_level() -> None:
-    formatter = ColorFormatter("%(levelname)s|%(message)s")
-    record = logging.LogRecord("tests", logging.ERROR, __file__, 1, "boom", (), None)
+def test_colorize_follows_colored_setting_and_tty(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(logging_module, "_supports_color", lambda stream: True)
+    colored_settings, _ = make_logging_settings(tmp_path / "colored")
+    colored_settings.console.colored = True
+    setup_logging(colored_settings)
 
-    output = formatter.format(record)
+    get_logger("tests.demo").info("colored message")
+    assert "\x1b[" in capsys.readouterr().out
 
-    assert output.startswith("\x1b[31m")
-    assert output.endswith("\x1b[0m")
-    assert "ERROR|boom" in output
+    plain_settings, _ = make_logging_settings(tmp_path / "plain")
+    plain_settings.console.colored = False
+    setup_logging(plain_settings)
+
+    get_logger("tests.demo").info("plain message")
+    out = capsys.readouterr().out
+    assert "| INFO     | tests.demo | plain message" in out
+    assert "\x1b[" not in out
 
 
-def test_app_startup_configures_dual_logging_into_project_log_file(
+def test_color_disabled_when_stream_is_not_tty(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings, _ = make_logging_settings(tmp_path)
+    settings.console.colored = True  # capsys 捕获的 stdout 不是 TTY，应自动关闭颜色
+    setup_logging(settings)
+
+    get_logger("tests.demo").info("no ansi in captured output")
+
+    out = capsys.readouterr().out
+    assert "no ansi in captured output" in out
+    assert "\x1b[" not in out
+
+
+def test_app_startup_configures_dual_logging_into_log_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """验证 create_app 会按默认配置初始化日志（重定向文件到临时目录）。"""
+    """验证 create_app 会按配置初始化 loguru 双写日志（文件重定向到临时目录）。"""
     from app.core.config import reload_settings
     from app.main import create_app
 
@@ -316,13 +338,10 @@ def test_app_startup_configures_dual_logging_into_project_log_file(
     try:
         create_app()
         get_logger("app.startup").info("app created")
-        flush_handlers()
 
         content = log_file.read_text(encoding="utf-8")
         assert "app created" in content
-        assert any(
-            isinstance(handler, RotatingFileHandler) for handler in logging.getLogger().handlers
-        )
+        assert any(isinstance(h, InterceptHandler) for h in logging.getLogger().handlers)
     finally:
         monkeypatch.setenv("APP_LOGGING__FILE__ENABLED", "false")
         reload_settings()

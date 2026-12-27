@@ -93,6 +93,7 @@ class FileLoggingSettings(BaseModel):
     path: str = "logs/app.log"
     # 单文件最大字节数，超过后轮转；0 表示不按大小轮转
     max_bytes: int = 10 * 1024 * 1024
+    # 保留的历史日志文件数量（loguru retention）
     backup_count: int = 5
     encoding: str = "utf-8"
 
@@ -111,8 +112,11 @@ class LoggingSettings(BaseModel):
     level: LogLevel = "INFO"
     # 按日志器名称单独覆盖级别，例如 {"aiosqlite": "WARNING"}
     loggers: dict[str, LogLevel] = Field(default_factory=dict)
-    format: str = "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
-    date_format: str = "%Y-%m-%d %H:%M:%S"
+    # loguru 格式模板，支持 {time} {level} {name} {message} 以及 <green> 等颜色标签
+    format: str = (
+        "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level:<8}</level> | "
+        "<cyan>{name}</cyan> | <level>{message}</level>"
+    )
     console: ConsoleLoggingSettings = Field(default_factory=ConsoleLoggingSettings)
     file: FileLoggingSettings = Field(default_factory=FileLoggingSettings)
 

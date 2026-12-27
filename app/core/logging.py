@@ -1,37 +1,19 @@
 import ctypes
+import inspect
 import logging
 import os
 import sys
-import weakref
-from logging.handlers import RotatingFileHandler
-from typing import TextIO
+from collections.abc import Callable
+from typing import Any, TextIO
+
+from loguru import logger as loguru_logger
+from loguru._logger import Logger
 
 from app.core.config import LoggingSettings, get_settings
 
 # uvicorn 默认给这些日志器单独配置 handler 且不向 root 传播，
 # 收拢后它们的启动/访问日志也会同时写入控制台与文件。
 _UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
-
-# 记录由 setup_logging 创建的 handler，重复调用时只清理自己创建的，不影响其他库
-_managed_handlers: weakref.WeakSet[logging.Handler] = weakref.WeakSet()
-
-_LEVEL_COLORS = {
-    logging.DEBUG: "\x1b[36m",  # 青色
-    logging.INFO: "\x1b[32m",  # 绿色
-    logging.WARNING: "\x1b[33m",  # 黄色
-    logging.ERROR: "\x1b[31m",  # 红色
-    logging.CRITICAL: "\x1b[1;31m",  # 加粗红色
-}
-_RESET = "\x1b[0m"
-
-
-class ColorFormatter(logging.Formatter):
-    """按日志级别给整行输出着色，仅用于终端控制台。"""
-
-    def format(self, record: logging.LogRecord) -> str:
-        message = super().format(record)
-        color = _LEVEL_COLORS.get(record.levelno)
-        return f"{color}{message}{_RESET}" if color else message
 
 
 def _enable_windows_ansi() -> None:
@@ -57,86 +39,122 @@ def _supports_color(stream: TextIO) -> bool:
     return True
 
 
-def _build_formatter(settings: LoggingSettings, *, colored: bool) -> logging.Formatter:
-    formatter_cls = ColorFormatter if colored else logging.Formatter
-    return formatter_cls(settings.format, datefmt=settings.date_format)
+def _build_level_filter(settings: LoggingSettings) -> Callable[[dict[str, Any]], bool]:
+    """按全局级别与 loggers 覆盖规则计算每条日志是否放行。
+
+    前缀匹配且最长前缀优先，例如 "sqlalchemy.engine" 同时匹配
+    "sqlalchemy.engine" 与 "sqlalchemy.engine.Engine"。
+    """
+    default_level = loguru_logger.level(settings.level).no
+    overrides = sorted(
+        ((prefix, loguru_logger.level(level).no) for prefix, level in settings.loggers.items()),
+        key=lambda item: len(item[0]),
+        reverse=True,
+    )
+
+    def level_filter(record: dict[str, Any]) -> bool:
+        name = record["name"] or ""
+        threshold = default_level
+        for prefix, level_no in overrides:
+            if name == prefix or name.startswith(f"{prefix}."):
+                threshold = level_no
+                break
+        return record["level"].no >= threshold
+
+    return level_filter
 
 
-def _build_console_handler(settings: LoggingSettings) -> logging.StreamHandler:
-    handler: logging.StreamHandler = logging.StreamHandler(sys.stdout)
-    colored = settings.console.colored and _supports_color(sys.stdout)
-    handler.setFormatter(_build_formatter(settings, colored=colored))
-    return handler
+class InterceptHandler(logging.Handler):
+    """把标准库 logging（uvicorn、第三方库等）转发到 loguru，并保留原始日志器名称。"""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            level: str | int = loguru_logger.level(record.levelname).name
+        except ValueError:
+            level = record.levelno
+
+        # 跳过 logging 内部与 importlib 的栈帧，让 loguru 记录到真正的调用位置
+        frame = inspect.currentframe()
+        depth = 0
+        while frame is not None:
+            filename = frame.f_code.co_filename
+            is_logging = filename == logging.__file__
+            is_frozen = "importlib" in filename and "_bootstrap" in filename
+            if depth > 0 and not (is_logging or is_frozen):
+                break
+            frame = frame.f_back
+            depth += 1
+
+        loguru_logger.opt(depth=depth, exception=record.exc_info).patch(
+            lambda log_record: log_record.update(name=record.name)
+        ).log(level, "{}", record.getMessage())
 
 
-def _build_file_handler(settings: LoggingSettings) -> logging.Handler:
-    file_settings = settings.file
-    path = file_settings.file_path
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _setup_stdlib_interception() -> None:
+    """清空标准库 logging 配置，统一交给 InterceptHandler 转发。"""
+    logging.basicConfig(handlers=[InterceptHandler()], level=0, force=True)
 
-    handler: logging.Handler
-    if file_settings.max_bytes > 0:
-        handler = RotatingFileHandler(
-            path,
-            maxBytes=file_settings.max_bytes,
-            backupCount=file_settings.backup_count,
-            encoding=file_settings.encoding,
-        )
-    else:
-        handler = logging.FileHandler(path, encoding=file_settings.encoding)
-    handler.setFormatter(_build_formatter(settings, colored=False))
-    return handler
+    for logger_name in _UVICORN_LOGGERS:
+        stdlib_logger = logging.getLogger(logger_name)
+        for handler in list(stdlib_logger.handlers):
+            stdlib_logger.removeHandler(handler)
+        stdlib_logger.propagate = True
+        # 由 loguru 的 filter 统一决定级别
+        stdlib_logger.setLevel(logging.NOTSET)
 
 
-def _remove_managed_handlers(logger: logging.Logger) -> None:
-    for handler in list(logger.handlers):
-        if handler in _managed_handlers:
-            logger.removeHandler(handler)
-            handler.close()
-            _managed_handlers.discard(handler)
-
-
-def setup_logging(settings: LoggingSettings | None = None) -> None:
-    """配置根日志器，支持控制台与文件双写。
+def setup_logging(settings: LoggingSettings | None = None) -> list[int]:
+    """基于 loguru 配置日志，支持控制台与文件双写，返回创建的 sink id 列表。
 
     - 控制台：输出到 stdout，可按级别着色（仅 TTY 生效）
-    - 文件：输出到配置的日志文件，超过 max_bytes 自动轮转（max_bytes=0 时不轮转）
-    - 幂等：重复调用会先移除上次由本函数创建的 handler，避免日志重复输出
-    - 同时接管 uvicorn 日志，使其同样双写
+    - 文件：输出到配置的日志文件，超过 max_bytes 自动轮转，保留 backup_count 个历史文件
+    - 幂等：每次调用先移除全部 loguru sink 再重新添加，不会重复输出
+    - 同时接管 uvicorn 与标准库 logging，使其同样双写
     """
     logging_settings = settings or get_settings().logging
 
-    root = logging.getLogger()
-    _remove_managed_handlers(root)
-    root.setLevel(logging_settings.level)
+    # 清除旧 sink（包括 loguru 默认的 stderr sink），避免重复输出与文件句柄泄漏
+    loguru_logger.remove()
 
-    handlers: list[logging.Handler] = []
+    level_filter = _build_level_filter(logging_settings)
+    sink_ids: list[int] = []
+
     if logging_settings.console.enabled:
-        handlers.append(_build_console_handler(logging_settings))
+        colored = logging_settings.console.colored and _supports_color(sys.stdout)
+        sink_ids.append(
+            loguru_logger.add(
+                sys.stdout,
+                level=0,
+                filter=level_filter,
+                format=logging_settings.format,
+                colorize=colored,
+            )
+        )
+
     if logging_settings.file.enabled:
-        handlers.append(_build_file_handler(logging_settings))
+        file_settings = logging_settings.file
+        file_path = file_settings.file_path
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        rotating = file_settings.max_bytes > 0
+        sink_ids.append(
+            loguru_logger.add(
+                file_path,
+                level=0,
+                filter=level_filter,
+                format=logging_settings.format,
+                colorize=False,
+                encoding=file_settings.encoding,
+                rotation=file_settings.max_bytes if rotating else None,
+                retention=file_settings.backup_count if rotating else None,
+            )
+        )
 
-    if not handlers:
-        # 控制台和文件都关闭时显式静默，避免触发 logging.lastResort 输出到 stderr
-        handlers.append(logging.NullHandler())
-
-    for handler in handlers:
-        _managed_handlers.add(handler)
-        root.addHandler(handler)
-
-    for logger_name in _UVICORN_LOGGERS:
-        uvicorn_logger = logging.getLogger(logger_name)
-        for existing in list(uvicorn_logger.handlers):
-            uvicorn_logger.removeHandler(existing)
-        uvicorn_logger.propagate = True
-        # 继承 root 的级别，APP_LOGGING__LEVEL 可统一控制
-        uvicorn_logger.setLevel(logging.NOTSET)
-
-    # 针对单个日志器的级别覆盖（如压制 aiosqlite、sqlalchemy.engine 等第三方库的调试输出）
-    for logger_name, level in logging_settings.loggers.items():
-        logging.getLogger(logger_name).setLevel(level)
+    _setup_stdlib_interception()
+    return sink_ids
 
 
-def get_logger(name: str | None = None) -> logging.Logger:
-    """获取日志器；未传 name 时返回根日志器。"""
-    return logging.getLogger(name)
+def get_logger(name: str | None = None) -> Logger:
+    """获取 loguru 日志器；传入 name 时以该名称替换日志中的 {name} 字段。"""
+    if name is None:
+        return loguru_logger
+    return loguru_logger.patch(lambda record: record.update(name=name))
